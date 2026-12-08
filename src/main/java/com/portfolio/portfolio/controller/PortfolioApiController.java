@@ -1,12 +1,13 @@
 package com.portfolio.portfolio.controller;
 
 import com.portfolio.portfolio.lexer.Lexer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.portfolio.portfolio.lexer.LexerException;
 import com.portfolio.portfolio.lexer.Token;
 import com.portfolio.portfolio.service.EmailService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.mail.MailException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -28,6 +29,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @RestController
 @RequestMapping("/api")
 public class PortfolioApiController {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(PortfolioApiController.class);
 
     private final List<ContactSubmission> submissions = new CopyOnWriteArrayList<>();
     private final EmailService emailService;
@@ -54,7 +58,7 @@ public class PortfolioApiController {
                 "service", "Abhishek Kumar Giri — Backend Portfolio",
                 "javaVersion", System.getProperty("java.version"),
                 "framework", "Spring Boot WebMVC",
-                "smtpConfigured", emailService.isSmtpConfigured(),
+                "emailApiConfigured", emailService.isEmailApiConfigured(),
                 "uptimeSeconds", uptimeMs / 1000.0,
                 "timestamp", Instant.now().toString()
         );
@@ -111,24 +115,43 @@ public class PortfolioApiController {
         }
     }
 
+
     @PostMapping("/contact")
-    public ResponseEntity<Map<String, Object>> submitContact(@RequestBody(required = false) ContactRequest request) {
-        if (request == null || isBlank(request.name()) || isBlank(request.email()) || isBlank(request.message())) {
+    public ResponseEntity<Map<String, Object>> submitContact(
+            @RequestBody(required = false) ContactRequest request) {
+
+        // Validate request
+        if (request == null ||
+                isBlank(request.name()) ||
+                isBlank(request.email()) ||
+                isBlank(request.message())) {
+
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
                     "ok", false,
                     "error", "Name, email, and message are required."
             ));
         }
+
+        // Validate email
         String email = request.email().trim();
-        if (!email.contains("@") || !email.contains(".")) {
+
+        if (!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
                     "ok", false,
                     "error", "Please enter a valid email address."
             ));
         }
 
-        String id = "MSG-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        String subject = isBlank(request.subject()) ? "Portfolio Inquiry" : request.subject().trim();
+        // Create submission
+        String id = "MSG-" + UUID.randomUUID()
+                .toString()
+                .substring(0, 8)
+                .toUpperCase();
+
+        String subject = isBlank(request.subject())
+                ? "Portfolio Inquiry"
+                : request.subject().trim();
+
         ContactSubmission entry = new ContactSubmission(
                 id,
                 request.name().trim(),
@@ -137,34 +160,48 @@ public class PortfolioApiController {
                 request.message().trim(),
                 Instant.now()
         );
+
         submissions.add(entry);
 
-        boolean sentViaSmtp = false;
-        String deliveryNote = "SMTP credentials not configured on server; queued in memory.";
+        // Send email using Brevo API
+        boolean sentViaBrevo = false;
+
         try {
-            sentViaSmtp = emailService.sendContactInquiry(
+            sentViaBrevo = emailService.sendContactInquiry(
                     id,
                     entry.name(),
                     entry.email(),
                     entry.subject(),
                     entry.message()
             );
-            if (sentViaSmtp) {
-                deliveryNote = "Email delivered directly to Abhishek's inbox via SMTP.";
-            }
-        } catch (MailException ex) {
-            deliveryNote = "SMTP delivery failed (" + ex.getMostSpecificCause().getMessage() + ").";
+
+        } catch (Exception ex) {
+            // Do not expose internal API errors to visitors
+            log.error("Email API failed for inquiry {}: {}", id, ex.getMessage());
         }
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-                "ok", true,
+        // Return truthful response
+        if (sentViaBrevo) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                    "ok", true,
+                    "referenceId", id,
+                    "receivedAt", entry.receivedAt().toString(),
+                    "deliveredVia", "brevo",
+                    "emailApiConfigured", emailService.isEmailApiConfigured(),
+                    "message", "Your message has been accepted for email delivery."
+            ));
+        }
+
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of(
+                "ok", false,
                 "referenceId", id,
                 "receivedAt", entry.receivedAt().toString(),
-                "deliveredVia", sentViaSmtp ? "smtp" : "logged",
-                "smtpConfigured", emailService.isSmtpConfigured(),
-                "message", deliveryNote
+                "deliveredVia", "failed",
+                "emailApiConfigured", emailService.isEmailApiConfigured(),
+                "message", "We received your request, but could not send your email. Please try again later."
         ));
     }
+
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();

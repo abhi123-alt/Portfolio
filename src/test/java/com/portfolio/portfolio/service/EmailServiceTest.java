@@ -1,56 +1,145 @@
+
 package com.portfolio.portfolio.service;
 
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class EmailServiceTest {
 
-    @Test
-    @SuppressWarnings("unchecked")
-    void returnsFalseWhenSmtpUsernameIsMissing() {
-        JavaMailSender sender = mock(JavaMailSender.class);
-        ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(sender);
-
-        EmailService service = new EmailService(provider, "abhishekgoswami9292@gmail.com", "");
-        assertFalse(service.isSmtpConfigured());
-        assertFalse(service.sendContactInquiry("MSG-1", "Alice", "alice@example.com", "Hello", "Test body"));
-        verifyNoInteractions(sender);
+    private EmailService createService(
+            RestClient.Builder builder,
+            String apiKey,
+            String senderEmail,
+            String recipient
+    ) {
+        return new EmailService(
+                builder,
+                apiKey,
+                senderEmail,
+                "Portfolio Test",
+                recipient
+        );
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void sendsFormattedMailWhenSmtpIsConfigured() {
-        JavaMailSender sender = mock(JavaMailSender.class);
-        ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(sender);
+    void returnsFalseWhenApiKeyIsMissing() {
 
-        EmailService service = new EmailService(provider, "abhishekgoswami9292@gmail.com", "abhishekgoswami9292@gmail.com");
-        assertTrue(service.isSmtpConfigured());
+        RestClient.Builder builder = RestClient.builder();
 
-        boolean sent = service.sendContactInquiry("MSG-42", "Priya", "priya@company.com", "Backend Role", "Interested in interviewing you.");
+        EmailService service = createService(
+                builder,
+                "",
+                "sender@example.com",
+                "recipient@example.com"
+        );
+
+        assertFalse(service.isEmailApiConfigured());
+
+        assertFalse(service.sendContactInquiry(
+                "MSG-1",
+                "Alice",
+                "alice@example.com",
+                "Hello",
+                "Test message"
+        ));
+    }
+
+    @Test
+    void returnsFalseWhenSenderEmailIsMissing() {
+
+        RestClient.Builder builder = RestClient.builder();
+
+        EmailService service = createService(
+                builder,
+                "test-api-key",
+                "",
+                "recipient@example.com"
+        );
+
+        assertFalse(service.isEmailApiConfigured());
+    }
+
+    @Test
+    void sendsEmailSuccessfullyUsingBrevoApi() {
+
+        RestClient.Builder builder = RestClient.builder();
+
+        MockRestServiceServer server =
+                MockRestServiceServer.bindTo(builder).build();
+
+        EmailService service = createService(
+                builder,
+                "test-api-key",
+                "sender@example.com",
+                "recipient@example.com"
+        );
+
+        server.expect(requestTo(
+                        "https://api.brevo.com/v3/smtp/email"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("api-key", "test-api-key"))
+                .andExpect(content().contentTypeCompatibleWith(
+                        MediaType.APPLICATION_JSON))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "Interested in interviewing you.")))
+                .andRespond(withSuccess(
+                        """
+                        {
+                            "messageId": "<test-message-id>"
+                        }
+                        """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        assertTrue(service.isEmailApiConfigured());
+
+        boolean sent = service.sendContactInquiry(
+                "MSG-42",
+                "Priya",
+                "priya@company.com",
+                "Backend Role",
+                "Interested in interviewing you."
+        );
+
         assertTrue(sent);
 
-        ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(sender).send(captor.capture());
+        server.verify();
+    }
 
-        SimpleMailMessage mail = captor.getValue();
-        assertNotNull(mail.getTo());
-        assertEquals("abhishekgoswami9292@gmail.com", mail.getTo()[0]);
-        assertEquals("priya@company.com", mail.getReplyTo());
-        assertTrue(mail.getSubject().contains("Backend Role"));
-        assertTrue(mail.getText().contains("Interested in interviewing you."));
+    @Test
+    void returnsFalseWhenBrevoApiFails() {
+
+        RestClient.Builder builder = RestClient.builder();
+
+        MockRestServiceServer server =
+                MockRestServiceServer.bindTo(builder).build();
+
+        EmailService service = createService(
+                builder,
+                "test-api-key",
+                "sender@example.com",
+                "recipient@example.com"
+        );
+
+        server.expect(requestTo(
+                        "https://api.brevo.com/v3/smtp/email"))
+                .andRespond(withServerError());
+
+        assertFalse(service.sendContactInquiry(
+                "MSG-99",
+                "Alice",
+                "alice@example.com",
+                "Test",
+                "Testing API failure"
+        ));
+
+        server.verify();
     }
 }

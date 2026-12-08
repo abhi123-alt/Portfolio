@@ -1,65 +1,124 @@
+
 package com.portfolio.portfolio.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
-/**
- * Sends portfolio contact form inquiries to the configured recipient email
- * via Spring Boot's JavaMailSender when SMTP credentials are provided.
- */
+import java.util.List;
+import java.util.Map;
+
 @Service
 public class EmailService {
 
-    private static final Logger log = LoggerFactory.getLogger(EmailService.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(EmailService.class);
 
-    private final JavaMailSender mailSender;
+    private final RestClient restClient;
+    private final String apiKey;
+    private final String senderEmail;
+    private final String senderName;
     private final String recipient;
-    private final String smtpUsername;
 
     public EmailService(
-            ObjectProvider<JavaMailSender> mailSenderProvider,
-            @Value("${portfolio.contact.recipient:abhishekgoswami9292@gmail.com}") String recipient,
-            @Value("${spring.mail.username:}") String smtpUsername) {
-        this.mailSender = mailSenderProvider.getIfAvailable();
+            RestClient.Builder builder,
+            @Value("${brevo.api.key:}") String apiKey,
+            @Value("${brevo.sender.email:}") String senderEmail,
+            @Value("${brevo.sender.name:Portfolio Contact}") String senderName,
+            @Value("${portfolio.contact.recipient}") String recipient
+    ) {
+        this.restClient = builder
+                .baseUrl("https://api.brevo.com/v3")
+                .build();
+
+        this.apiKey = apiKey;
+        this.senderEmail = senderEmail;
+        this.senderName = senderName;
         this.recipient = recipient;
-        this.smtpUsername = smtpUsername == null ? "" : smtpUsername.trim();
     }
 
     public boolean isSmtpConfigured() {
-        return mailSender != null && !smtpUsername.isEmpty();
+        // Kept temporarily for compatibility with your existing health API.
+        return isEmailApiConfigured();
     }
 
-    /**
-     * Attempts to send the inquiry over SMTP.
-     *
-     * @return true if sent via SMTP, false if SMTP credentials are not configured.
-     */
-    public boolean sendContactInquiry(String referenceId, String senderName, String senderEmail, String subject, String messageBody) {
-        if (!isSmtpConfigured()) {
-            log.info("SMTP not configured; logged contact inquiry {} from {} <{}>", referenceId, senderName, senderEmail);
+    public boolean isEmailApiConfigured() {
+        return apiKey != null && !apiKey.isBlank()
+                && senderEmail != null && !senderEmail.isBlank()
+                && recipient != null && !recipient.isBlank();
+    }
+
+    public boolean sendContactInquiry(
+            String id,
+            String name,
+            String senderEmailAddress,
+            String subject,
+            String message
+    ) {
+        if (!isEmailApiConfigured()) {
+            log.error("Brevo configuration is missing.");
             return false;
         }
 
-        SimpleMailMessage mail = new SimpleMailMessage();
-        mail.setFrom(smtpUsername);
-        mail.setTo(recipient);
-        mail.setReplyTo(senderEmail);
-        mail.setSubject("[Portfolio] " + subject + " (" + referenceId + ")");
-        mail.setText(String.format(
-                "New message from your portfolio website%n%n"
-                        + "Reference ID: %s%n"
-                        + "From: %s <%s>%n"
-                        + "Subject: %s%n%n"
-                        + "Message:%n%s%n",
-                referenceId, senderName, senderEmail, subject, messageBody));
+        String emailBody = """
+                New portfolio contact inquiry
 
-        mailSender.send(mail);
-        log.info("Sent portfolio contact inquiry {} to {} via SMTP", referenceId, recipient);
-        return true;
+                Reference: %s
+
+                Name: %s
+                Email: %s
+                Subject: %s
+
+                Message:
+                %s
+                """.formatted(
+                id, name, senderEmailAddress, subject, message
+        );
+
+        Map<String, Object> payload = Map.of(
+                "sender", Map.of(
+                        "name", senderName,
+                        "email", this.senderEmail
+                ),
+                "to", List.of(
+                        Map.of("email", recipient)
+                ),
+                "replyTo", Map.of(
+                        "email", senderEmailAddress,
+                        "name", name
+                ),
+                "subject", "[Portfolio] " + subject,
+                "textContent", emailBody
+        );
+
+        try {
+            Map response = restClient.post()
+                    .uri("/smtp/email")
+                    .header("api-key", apiKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(Map.class);
+
+            if (response == null || response.get("messageId") == null) {
+                log.error("Brevo returned no message ID for inquiry {}", id);
+                return false;
+            }
+
+            log.info("Brevo accepted inquiry {}. Message ID: {}",
+                    id, response.get("messageId"));
+
+            return true;
+
+        } catch (RestClientException ex) {
+            log.error("Brevo API request failed for inquiry {}: {}",
+                    id, ex.getMessage());
+            return false;
+        }
     }
 }
