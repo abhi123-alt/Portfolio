@@ -814,19 +814,15 @@ ${payload.email}`
       statusEl.textContent = '';
 
       const payload = {
-        name: getValue('name'),
-        email: getValue('email'),
-        subject: getValue('subject') || 'Portfolio Inquiry',
-        message: getValue('message')
+        name: form.name.value.trim(),
+        email: form.email.value.trim(),
+        subject: form.subject.value.trim() || 'Portfolio Inquiry',
+        message: form.message.value.trim()
       };
 
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-      if (
-          !payload.name ||
-          !emailRegex.test(payload.email) ||
-          !payload.message
-      ) {
+      if (!payload.name || !emailRegex.test(payload.email) || !payload.message) {
         statusEl.classList.add('error');
         statusEl.textContent =
             'Please enter your name, a valid email address, and a message.';
@@ -834,11 +830,10 @@ ${payload.email}`
       }
 
       submitBtn.disabled = true;
-      statusEl.textContent = 'Sending your message...';
-
+      statusEl.textContent = 'Sending your message…';
 
       try {
-        const response = await fetch('/api/contact', {
+        const res = await fetch('/api/contact', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -847,36 +842,23 @@ ${payload.email}`
           body: JSON.stringify(payload)
         });
 
-        const data = await response.json();
+        const data = await res.json();
 
-        if (!response.ok || data.ok !== true || data.deliveredVia !== 'brevo') {
-          throw new Error(
-              data.message || data.error ||
-              'Unable to send your message. Please try again.'
-          );
+        if (!res.ok || data.ok !== true || data.deliveredVia !== 'brevo') {
+          throw new Error(data.message || 'Unable to send your message.');
         }
 
-        statusEl.classList.remove('error');
         statusEl.classList.add('success');
-
         statusEl.textContent =
-            `Your message has been sent successfully! Reference: ${data.referenceId}`;
+            `Email sent successfully! Reference: ${data.referenceId}`;
 
         form.reset();
+        showToast('Email sent successfully!');
 
-        if (typeof showToast === 'function') {
-          showToast('Message sent successfully!');
-        }
-
-      } catch (error) {
-        statusEl.classList.remove('success');
+      } catch (err) {
         statusEl.classList.add('error');
-
         statusEl.textContent =
-            error.message || 'Unable to send your message. Please try again.';
-
-        console.error('Contact form error:', error);
-
+            err.message || 'Something went wrong. Please try again.';
       } finally {
         submitBtn.disabled = false;
       }
