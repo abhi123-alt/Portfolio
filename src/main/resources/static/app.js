@@ -836,6 +836,7 @@ ${payload.email}`
       submitBtn.disabled = true;
       statusEl.textContent = 'Sending your message...';
 
+
       try {
         const response = await fetch('/api/contact', {
           method: 'POST',
@@ -848,29 +849,29 @@ ${payload.email}`
 
         const data = await response.json();
 
-        if (!response.ok) {
+        if (!response.ok || data.ok !== true || data.deliveredVia !== 'brevo') {
           throw new Error(
-              data.error || 'Unable to submit your message.'
+              data.message || data.error ||
+              'Unable to send your message. Please try again.'
           );
         }
 
-        if (data.deliveredVia !== 'smtp') {
-          throw new Error(
-              'Your message was received by the server, but email delivery failed. Please try again later.'
-          );
-        }
+        statusEl.classList.remove('error');
+        statusEl.classList.add('success');
 
         statusEl.textContent =
-            `Email sent successfully! Reference: ${data.referenceId}`;
+            `Your message has been sent successfully! Reference: ${data.referenceId}`;
 
         form.reset();
 
         if (typeof showToast === 'function') {
-          showToast('Email sent successfully!');
+          showToast('Message sent successfully!');
         }
 
       } catch (error) {
+        statusEl.classList.remove('success');
         statusEl.classList.add('error');
+
         statusEl.textContent =
             error.message || 'Unable to send your message. Please try again.';
 
