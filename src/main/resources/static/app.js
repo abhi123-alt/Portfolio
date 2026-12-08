@@ -764,123 +764,118 @@
   }
 
   // Contact form with real Spring Boot SMTP + FormSubmit HTTPS fallback + mailto
+
   function initContactForm() {
     const form = document.getElementById('contact-form');
     const statusEl = document.getElementById('contact-status');
     const submitBtn = document.getElementById('contact-submit-btn');
     const mailtoBtn = document.getElementById('open-mailto-btn');
-    if (!form || !statusEl) return;
+
+    if (!form || !statusEl || !submitBtn) return;
+
+    function getValue(fieldName) {
+      return form.elements.namedItem(fieldName)?.value?.trim() || '';
+    }
 
     function buildMailtoUrl(payload) {
-      const subject = encodeURIComponent(payload.subject || 'Portfolio Inquiry');
-      const body = encodeURIComponent(
-        `Hi Abhishek,\n\n${payload.message}\n\nBest regards,\n${payload.name}\n${payload.email}`
+      const subject = encodeURIComponent(
+          payload.subject || 'Portfolio Inquiry'
       );
+
+      const body = encodeURIComponent(
+          `Hi Abhishek,
+
+${payload.message}
+
+Best regards,
+${payload.name}
+${payload.email}`
+      );
+
       return `mailto:abhishekgoswami9292@gmail.com?subject=${subject}&body=${body}`;
     }
 
     mailtoBtn?.addEventListener('click', () => {
       const payload = {
-        name: form.name.value.trim() || 'Visitor',
-        email: form.email.value.trim() || '',
-        subject: form.subject.value.trim() || 'Portfolio Inquiry',
-        message: form.message.value.trim() || 'Hi Abhishek, I viewed your portfolio and would like to connect.'
+        name: getValue('name') || 'Visitor',
+        email: getValue('email'),
+        subject: getValue('subject') || 'Portfolio Inquiry',
+        message: getValue('message') ||
+            'I viewed your portfolio and would like to connect.'
       };
+
       window.location.href = buildMailtoUrl(payload);
     });
 
-    async function sendViaFormSubmit(payload) {
-      const res = await fetch('https://formsubmit.co/ajax/abhishekgoswami9292@gmail.com', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json'
-        },
-        body: JSON.stringify({
-          name: payload.name,
-          email: payload.email,
-          _subject: `[Portfolio] ${payload.subject || 'New Inquiry'} — ${payload.name}`,
-          _replyto: payload.email,
-          _template: 'table',
-          message: payload.message
-        })
-      });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok || result.success === 'false' || result.success === false) {
-        throw new Error(result.message || 'Email relay could not deliver right now.');
-      }
-      return result;
-    }
-
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+
       statusEl.className = 'form-status';
       statusEl.textContent = '';
 
       const payload = {
-        name: form.name.value.trim(),
-        email: form.email.value.trim(),
-        subject: form.subject.value.trim() || 'Portfolio Inquiry',
-        message: form.message.value.trim()
+        name: getValue('name'),
+        email: getValue('email'),
+        subject: getValue('subject') || 'Portfolio Inquiry',
+        message: getValue('message')
       };
 
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!payload.name || !emailRegex.test(payload.email) || !payload.message) {
+
+      if (
+          !payload.name ||
+          !emailRegex.test(payload.email) ||
+          !payload.message
+      ) {
         statusEl.classList.add('error');
-        statusEl.textContent = 'Please enter your name, a valid email address, and a message.';
+        statusEl.textContent =
+            'Please enter your name, a valid email address, and a message.';
         return;
       }
 
       submitBtn.disabled = true;
-      statusEl.textContent = 'Sending your email…';
-
-      let refId = null;
-      let deliveredBySmtp = false;
-
-      if (backendAvailable) {
-        try {
-          const res = await fetch('/api/contact', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (res.ok && data.ok) {
-            refId = data.referenceId;
-            deliveredBySmtp = data.deliveredVia === 'smtp';
-          }
-        } catch {
-          // Fall through to HTTPS relay
-        }
-      }
-
-      if (deliveredBySmtp) {
-        statusEl.textContent = `Email sent to abhishekgoswami9292@gmail.com! (Ref: ${refId})`;
-        form.reset();
-        showToast(`Email sent (${refId})`);
-        submitBtn.disabled = false;
-        return;
-      }
-
-      const isLocalOrigin = ['localhost', '127.0.0.1', ''].includes(window.location.hostname);
-      if (isLocalOrigin && refId) {
-        statusEl.textContent = `Message saved (${refId}). Click "Open Email App ↗" to send it from your email client.`;
-        showToast(`Message saved (${refId})`);
-        submitBtn.disabled = false;
-        return;
-      }
+      statusEl.textContent = 'Sending your message...';
 
       try {
-        await sendViaFormSubmit(payload);
-        statusEl.textContent = refId
-          ? `Email sent to abhishekgoswami9292@gmail.com! (Ref: ${refId})`
-          : 'Email sent directly to abhishekgoswami9292@gmail.com!';
+        const response = await fetch('/api/contact', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+              data.error || 'Unable to submit your message.'
+          );
+        }
+
+        if (data.deliveredVia !== 'smtp') {
+          throw new Error(
+              'Your message was received by the server, but email delivery failed. Please try again later.'
+          );
+        }
+
+        statusEl.textContent =
+            `Email sent successfully! Reference: ${data.referenceId}`;
+
         form.reset();
-        showToast('Email sent successfully!');
-      } catch (err) {
+
+        if (typeof showToast === 'function') {
+          showToast('Email sent successfully!');
+        }
+
+      } catch (error) {
         statusEl.classList.add('error');
-        const reason = err?.message ? `${escapeHtml(err.message)} ` : '';
-        statusEl.innerHTML = `${reason}<a href="${escapeHtml(buildMailtoUrl(payload))}" style="color: inherit; text-decoration: underline; font-weight: 600;">Click here to send via your Email App</a>.`;
+        statusEl.textContent =
+            error.message || 'Unable to send your message. Please try again.';
+
+        console.error('Contact form error:', error);
+
       } finally {
         submitBtn.disabled = false;
       }
